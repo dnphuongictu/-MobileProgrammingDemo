@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application
+        android:allowBackup="true"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MobileProgrammingDemo"
+        android:usesCleartextTraffic="true">
+        <activity android:name=".capstone.IctuMarketDemoActivity" android:exported="false" />
+        <activity android:name=".chapter1.Chapter1FirstAppActivity" android:exported="true" />
+        <activity android:name=".chapter9.Chapter9NetworkActivity" android:exported="false" />
+        <activity android:name=".chapter8.Chapter8ViewModelActivity" android:exported="false" />
+        <activity android:name=".chapter7.Chapter7RoomActivity" android:exported="false" />
+        <activity android:name=".chapter6.Chapter6ListNavigationActivity" android:exported="false" />
+        <activity android:name=".chapter5.Chapter5StateActivity" android:exported="false" />
+        <activity android:name=".chapter4.Chapter4ComposeActivity" android:exported="false" />
+        <activity android:name=".chapter3.Chapter3ProfileActivity" android:exported="true" />
+        <activity android:name=".MainActivity" android:exported="true" />
+        <activity android:name=".DemoHubActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

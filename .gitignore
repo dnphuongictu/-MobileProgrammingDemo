@@ -1,0 +1,12 @@
+.gradle/
+.idea/
+local.properties
+**/build/
+captures/
+*.iml
+app/schemas/
+*.log
+hs_err_pid*
+IMPLEMENTATION_STATUS.md
+scripts/build-on-e.ps1
+scripts/start-avd-on-e.ps1

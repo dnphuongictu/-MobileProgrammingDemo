@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mobile Programming Demo</string>
+    <string name="chapter2_title">Hồ sơ sinh viên</string>
+    <string name="chapter2_subtitle">Ví dụ XML: View, ViewGroup và xử lý sự kiện</string>
+    <string name="profile_image_description">Biểu tượng hồ sơ sinh viên</string>
+    <string name="student_name_label">Họ và tên</string>
+    <string name="student_name_hint">Nhập họ và tên</string>
+    <string name="student_name_sample">Đoàn Ngọc Phương</string>
+    <string name="student_id_label">Mã sinh viên</string>
+    <string name="student_id_hint">Ví dụ: DTC225101234</string>
+    <string name="student_id_sample">DTC225101234</string>
+    <string name="save_profile">Lưu hồ sơ</string>
+    <string name="profile_status_initial">Chưa có dữ liệu. Hãy nhập thông tin và bấm Lưu hồ sơ.</string>
+    <string name="profile_status_missing">Cần nhập đủ họ tên và mã sinh viên.</string>
+    <string name="profile_status_missing_name">Cần nhập họ tên.</string>
+    <string name="profile_status_missing_student_id">Cần nhập mã sinh viên.</string>
+    <string name="profile_status_invalid_id">Mã sinh viên không hợp lệ: %1$s</string>
+    <string name="profile_status_saved">Đã lưu hồ sơ: %1$s - %2$s</string>
+</resources>
