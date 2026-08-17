@@ -94,15 +94,19 @@ Hoặc gọi Gradle trực tiếp:
 - [`IctuMarketDemoActivity.kt`](app/src/main/java/vn/ictu/mobile/capstone/IctuMarketDemoActivity.kt)
 - [`IctuMarketModelsTest.kt`](app/src/test/java/vn/ictu/mobile/capstone/IctuMarketModelsTest.kt)
 
-## Chạy mock API của Chương 9
+## Chạy API lớp học của Chương 9 và ICTU Market
 
-Khởi động API lớp học trên máy phát triển:
+Khởi động API lớp học dùng chung cho bài Retrofit và ICTU Market trên máy phát triển:
 
 ```powershell
 python .\tools\mock-api\server.py
 ```
 
 Emulator truy cập máy host qua `http://10.0.2.2:8766/`. Đây là HTTP cục bộ phục vụ học tập; ứng dụng triển khai thực tế cần HTTPS, xác thực, kiểm tra dữ liệu đầu vào và cơ chế quản lý bí mật phù hợp.
+
+Hợp đồng gồm `/posts`, `/products`, `/orders`, quy tắc thử lại đơn hàng và lệnh
+kiểm thử server được mô tả tại
+[`tools/mock-api/README.md`](tools/mock-api/README.md).
 
 ## Kiểm thử
 

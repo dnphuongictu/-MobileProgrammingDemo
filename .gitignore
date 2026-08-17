@@ -7,6 +7,8 @@ captures/
 app/schemas/
 *.log
 hs_err_pid*
+__pycache__/
+*.pyc
 IMPLEMENTATION_STATUS.md
 scripts/build-on-e.ps1
 scripts/start-avd-on-e.ps1
