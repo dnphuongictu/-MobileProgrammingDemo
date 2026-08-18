@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -20,8 +22,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -29,10 +36,18 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.delay
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import vn.ictu.mobile.ui.components.DemoCard
@@ -43,148 +58,117 @@ import vn.ictu.mobile.ui.theme.BrandBlueDark
 import vn.ictu.mobile.ui.theme.MobileProgrammingDemoTheme
 import vn.ictu.mobile.ui.theme.TextSecondary
 
-enum class MarketTab(val label: String) {
-    Home("Trang chủ"), Detail("Chi tiết"), Cart("Giỏ hàng"), Orders("Đơn hàng"), Sync("Đồng bộ")
+object MarketDestination {
+    const val Catalog = "market/catalog"
+    const val Detail = "market/detail/{productId}"
+    const val Cart = "market/cart"
+    const val Orders = "market/orders"
+
+    fun detail(productId: Int) = "market/detail/$productId"
 }
 
-enum class MarketScenario {
-    Home, Detail, Cart, Orders, SyncOffline, SyncDone;
+class IctuMarketViewModel(
+    private val repository: MarketRepositoryContract
+) : ViewModel() {
+    private val _uiState = MutableStateFlow(MarketUiState())
+    val uiState: StateFlow<MarketUiState> = _uiState.asStateFlow()
 
-    companion object {
-        fun fromValue(value: String?): MarketScenario =
-            entries.find { it.name.equals(value, ignoreCase = true) } ?: Home
+    init {
+        combine(
+            repository.observeProducts(),
+            repository.observeCart(),
+            repository.observeOrders()
+        ) { products, cart, orders -> Triple(products, cart, orders) }
+            .onEach { (products, cart, orders) ->
+                _uiState.update {
+                    it.copy(
+                        products = products,
+                        cart = cart,
+                        orders = orders,
+                        sourceLabel = if (products.isEmpty()) "Room chưa có dữ liệu" else it.sourceLabel
+                    )
+                }
+            }
+            .launchIn(viewModelScope)
+        refreshCatalog()
     }
-}
 
-data class MarketProduct(
-    val id: Int,
-    val remoteId: String,
-    val name: String,
-    val category: String,
-    val price: Int,
-    val rating: Double,
-    val stock: Int
-)
-data class CartLine(val product: MarketProduct, val quantity: Int)
-data class MarketOrder(val id: String, val description: String, val total: Int, val status: String)
-
-val chapter9MarketProducts = listOf(
-    MarketProduct(1, "api-android-kit", "Bộ kit Android", "Thiết bị", 420_000, 4.8, 12),
-    MarketProduct(2, "api-compose-book", "Giáo trình Compose", "Sách", 180_000, 4.7, 30),
-    MarketProduct(3, "api-online-headset", "Tai nghe học online", "Phụ kiện", 350_000, 4.6, 8)
-)
-val chapter9MarketOrders = listOf(
-    MarketOrder("ICTU-001", "Bộ kit Android + Giáo trình Compose", 600_000, "Chờ đồng bộ")
-)
-fun sampleProducts(): List<MarketProduct> = chapter9MarketProducts
-fun sampleOrders(): List<MarketOrder> = chapter9MarketOrders
-
-data class IctuMarketState(
-    val scenario: MarketScenario = MarketScenario.Home,
-    val tab: MarketTab = MarketTab.Home,
-    val loading: Boolean = false,
-    val offline: Boolean = false,
-    val selectedCategory: String = "Tất cả",
-    val selectedProductId: Int = 1,
-    val products: List<MarketProduct> = sampleProducts(),
-    val cart: List<CartLine> = emptyList(),
-    val orders: List<MarketOrder> = sampleOrders(),
-    val syncLog: List<String> = listOf("Room cache là nguồn dữ liệu cục bộ"),
-    val message: String = "Catalog đọc từ cache, đồng bộ khi có mạng"
-) {
-    val selectedProduct: MarketProduct get() = products.first { it.id == selectedProductId }
-    val cartTotal: Int get() = cart.sumOf { it.product.price * it.quantity }
-}
-
-class IctuMarketViewModel(private val scenario: MarketScenario) : ViewModel() {
-    private val _uiState = MutableStateFlow(IctuMarketState(scenario = scenario))
-    val state: StateFlow<IctuMarketState> = _uiState.asStateFlow()
-
-    init { applyScenario() }
-
-    fun selectTab(tab: MarketTab) = _uiState.update { it.copy(tab = tab) }
-    fun openProduct(id: Int) = _uiState.update {
-        it.copy(selectedProductId = id, tab = MarketTab.Detail, message = "Navigation mở chi tiết sản phẩm id=$id")
+    fun selectCategory(category: String) {
+        _uiState.update { it.copy(selectedCategory = category) }
     }
-    fun addSelectedToCart() = _uiState.update { state ->
-        state.copy(cart = listOf(CartLine(state.selectedProduct, 1)), tab = MarketTab.Cart)
-    }
-    fun createOrder() = _uiState.update { state ->
-        if (state.cart.isEmpty()) state
-        else state.copy(
-            cart = emptyList(),
-            orders = state.orders + MarketOrder(
-                id = "ICTU-${(state.orders.size + 1).toString().padStart(3, '0')}",
-                description = "${state.cart.size} sản phẩm từ giỏ hàng",
-                total = state.cartTotal,
-                status = if (state.offline) "Chờ đồng bộ" else "Đã lưu cục bộ"
-            ),
-            tab = MarketTab.Orders,
-            message = "Đơn hàng đã được lưu vào Room"
-        )
-    }
-    fun setOffline(value: Boolean) = _uiState.update {
-        it.copy(
-            offline = value,
-            tab = if (value) MarketTab.Sync else it.tab,
-            message = if (value) "Đang offline, tiếp tục đọc Room cache" else "Đã có mạng"
-        )
-    }
-    fun syncNow() {
+
+    fun refreshCatalog() {
         viewModelScope.launch {
-            _uiState.update { it.copy(loading = true, tab = MarketTab.Sync) }
-            delay(700)
-            _uiState.update { state ->
-                state.copy(
-                    loading = false,
-                    offline = false,
-                    orders = state.orders.map { it.copy(status = "Đã đồng bộ") },
-                    syncLog = state.syncLog + "Đồng bộ 1 đơn hàng lên API"
+            _uiState.update { it.copy(loadingCatalog = true, errorMessage = null, message = "Đang gọi GET /products") }
+            runCatching { repository.refreshProducts() }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            loadingCatalog = false,
+                            sourceLabel = "API → Room",
+                            message = "Danh mục đã được cập nhật từ API và lưu vào Room"
+                        )
+                    }
+                }
+                .onFailure {
+                    val hasCache = repository.hasCachedProducts()
+                    _uiState.update { state ->
+                        state.copy(
+                            loadingCatalog = false,
+                            sourceLabel = if (hasCache) "Room cache" else "Không có nguồn dữ liệu",
+                            message = if (hasCache) "API chưa sẵn sàng; tiếp tục dùng dữ liệu Room" else "Không tải được danh mục",
+                            errorMessage = if (hasCache) "Đang ngoại tuyến hoặc API không phản hồi" else "Không kết nối được API lớp học"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun addToCart(productId: Int) {
+        viewModelScope.launch {
+            repository.addToCart(productId)
+            _uiState.update { it.copy(message = "Giỏ hàng đã được cập nhật trong Room", errorMessage = null) }
+        }
+    }
+
+    fun changeQuantity(productId: Int, delta: Int) {
+        viewModelScope.launch { repository.changeQuantity(productId, delta) }
+    }
+
+    fun createOrder() {
+        viewModelScope.launch {
+            val localId = repository.createLocalOrder()
+            _uiState.update {
+                if (localId == null) it.copy(errorMessage = "Giỏ hàng đang trống")
+                else it.copy(
+                    message = "Đã lưu đơn $localId vào Room với trạng thái chờ đồng bộ",
+                    errorMessage = null
                 )
             }
         }
     }
 
-    private fun applyScenario() {
-        val product = chapter9MarketProducts.first()
-        when (scenario) {
-            MarketScenario.Home -> Unit
-            MarketScenario.Detail -> _uiState.update {
-                it.copy(tab = MarketTab.Detail, message = "Navigation mở chi tiết sản phẩm id=1")
-            }
-            MarketScenario.Cart -> _uiState.update {
-                it.copy(tab = MarketTab.Cart, cart = listOf(CartLine(product, 1)))
-            }
-            MarketScenario.Orders -> _uiState.update { it.copy(tab = MarketTab.Orders) }
-            MarketScenario.SyncOffline -> _uiState.update {
+    fun syncPendingOrders() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(syncingOrders = true, errorMessage = null, message = "Đang gửi từng đơn chờ lên API") }
+            val report = repository.syncPendingOrders()
+            _uiState.update {
                 it.copy(
-                    tab = MarketTab.Sync,
-                    offline = true,
-                    syncLog = listOf(
-                        "Không có mạng: giữ đơn ICTU-001 trong Room",
-                        "Trạng thái: Chờ đồng bộ"
-                    )
-                )
-            }
-            MarketScenario.SyncDone -> _uiState.update {
-                it.copy(
-                    tab = MarketTab.Sync,
-                    orders = it.orders.map { order -> order.copy(status = "Đã đồng bộ") },
-                    syncLog = listOf(
-                        "Có mạng trở lại",
-                        "Đồng bộ 1 đơn hàng lên API",
-                        "Room và API đã nhất quán"
-                    )
+                    syncingOrders = false,
+                    message = "Đồng bộ thành công ${report.synced} đơn; còn lỗi ${report.failed} đơn",
+                    errorMessage = if (report.failed > 0) "Đơn lỗi vẫn được giữ trong Room để thử lại" else null
                 )
             }
         }
     }
 }
 
-class IctuMarketViewModelFactory(private val scenario: MarketScenario) : ViewModelProvider.Factory {
+class IctuMarketViewModelFactory(
+    private val repository: MarketRepositoryContract
+) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         @Suppress("UNCHECKED_CAST")
-        return IctuMarketViewModel(scenario) as T
+        return IctuMarketViewModel(repository) as T
     }
 }
 
@@ -192,126 +176,243 @@ class IctuMarketDemoActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val scenario = MarketScenario.fromValue(intent.getStringExtra("demo_state"))
+        val repository = MarketRepository(MarketDatabase.getInstance(this), MarketApiClient.api)
         setContent {
             MobileProgrammingDemoTheme {
-                val vm: IctuMarketViewModel = viewModel(factory = IctuMarketViewModelFactory(scenario))
-                MarketScreen(vm)
+                val viewModel: IctuMarketViewModel = viewModel(
+                    factory = IctuMarketViewModelFactory(repository)
+                )
+                IctuMarketApp(viewModel, scenario)
             }
         }
     }
 }
 
 @Composable
-private fun MarketScreen(vm: IctuMarketViewModel) {
-    val state by vm.state.collectAsStateWithLifecycle()
-    LazyColumn(
+fun IctuMarketApp(
+    viewModel: IctuMarketViewModel,
+    initialScenario: MarketScenario = MarketScenario.Home
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+    var initialRouteApplied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialScenario) {
+        if (!initialRouteApplied) {
+            val route = when (initialScenario) {
+                MarketScenario.Home -> MarketDestination.Catalog
+                MarketScenario.Detail -> MarketDestination.detail(1)
+                MarketScenario.Cart -> MarketDestination.Cart
+                MarketScenario.Orders, MarketScenario.SyncOffline, MarketScenario.SyncDone -> MarketDestination.Orders
+            }
+            if (route != MarketDestination.Catalog) navController.navigate(route)
+            initialRouteApplied = true
+        }
+    }
+
+    Column(
         Modifier.fillMaxSize().padding(horizontal = 18.dp),
-        contentPadding = PaddingValues(vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item {
-            DemoHeader(
-                "ICTU Market",
-                "Catalog, chi tiết, giỏ hàng, đơn hàng và đồng bộ offline-first",
-                "tab=${state.tab.label}; cart=${state.cart.size}; offline=${state.offline}"
+        Spacer(Modifier.height(10.dp))
+        DemoHeader(
+            "ICTU Market",
+            "Retrofit → repository → Room → ViewModel → Compose",
+            "nguồn=${state.sourceLabel}; giỏ=${state.cart.sumOf { it.quantity }}; chờ=${state.pendingOrderCount}"
+        )
+        MarketNavigationBar(currentRoute) { route ->
+            navController.navigate(route) {
+                launchSingleTop = true
+                popUpTo(MarketDestination.Catalog) { saveState = true }
+                restoreState = true
+            }
+        }
+        StatusPanel(
+            text = listOfNotNull(state.message, state.errorMessage).joinToString("\n"),
+            kind = if (state.errorMessage == null) StatusKind.Success else StatusKind.Warning
+        )
+        NavHost(
+            navController = navController,
+            startDestination = MarketDestination.Catalog,
+            modifier = Modifier.weight(1f)
+        ) {
+            composable(MarketDestination.Catalog) {
+                MarketCatalogScreen(
+                    state = state,
+                    onRefresh = viewModel::refreshCatalog,
+                    onCategory = viewModel::selectCategory,
+                    onProduct = { navController.navigate(MarketDestination.detail(it)) }
+                )
+            }
+            composable(
+                route = MarketDestination.Detail,
+                arguments = listOf(navArgument("productId") { type = NavType.IntType })
+            ) { entry ->
+                val productId = entry.arguments?.getInt("productId") ?: -1
+                MarketDetailScreen(
+                    product = state.products.firstOrNull { it.id == productId },
+                    onAdd = {
+                        viewModel.addToCart(productId)
+                        navController.navigate(MarketDestination.Cart)
+                    }
+                )
+            }
+            composable(MarketDestination.Cart) {
+                MarketCartScreen(
+                    state = state,
+                    onChangeQuantity = viewModel::changeQuantity,
+                    onCreateOrder = {
+                        viewModel.createOrder()
+                        navController.navigate(MarketDestination.Orders)
+                    }
+                )
+            }
+            composable(MarketDestination.Orders) {
+                MarketOrdersScreen(state, viewModel::syncPendingOrders)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarketNavigationBar(currentRoute: String?, onNavigate: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(
+            "Danh mục" to MarketDestination.Catalog,
+            "Giỏ hàng" to MarketDestination.Cart,
+            "Đơn hàng" to MarketDestination.Orders
+        ).forEach { (label, route) ->
+            FilterChip(
+                selected = currentRoute == route,
+                onClick = { onNavigate(route) },
+                label = { Text(label) },
+                modifier = Modifier.weight(1f)
             )
         }
+    }
+}
+
+@Composable
+private fun MarketCatalogScreen(
+    state: MarketUiState,
+    onRefresh: () -> Unit,
+    onCategory: (String) -> Unit,
+    onProduct: (Int) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().testTag("market_catalog"),
+        contentPadding = PaddingValues(bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                MarketTab.entries.forEach { tab ->
+            Button(onRefresh, Modifier.fillMaxWidth().testTag("refresh_catalog"), enabled = !state.loadingCatalog) {
+                Text(if (state.loadingCatalog) "Đang tải…" else "Làm mới từ API")
+            }
+        }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(state.categories) { category ->
                     FilterChip(
-                        selected = state.tab == tab,
-                        onClick = { vm.selectTab(tab) },
-                        label = { Text(tab.label) },
-                        modifier = Modifier.weight(1f)
+                        selected = state.selectedCategory == category,
+                        onClick = { onCategory(category) },
+                        label = { Text(category) }
                     )
                 }
             }
         }
-        when (state.tab) {
-            MarketTab.Home -> {
-                item { StatusPanel(state.message, StatusKind.Success) }
-                item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton({ vm.setOffline(!state.offline) }, Modifier.weight(1f)) {
-                            Text(if (state.offline) "Online" else "Offline")
-                        }
-                        Button(vm::syncNow, Modifier.weight(1f)) { Text("Đồng bộ") }
-                    }
+        if (!state.loadingCatalog && state.filteredProducts.isEmpty()) {
+            item { StatusPanel("Chưa có sản phẩm trong Room", StatusKind.Warning) }
+        }
+        items(state.filteredProducts, key = MarketProduct::id) { product ->
+            ProductCard(product) { onProduct(product.id) }
+        }
+    }
+}
+
+@Composable
+private fun MarketDetailScreen(product: MarketProduct?, onAdd: () -> Unit) {
+    if (product == null) {
+        StatusPanel("Không tìm thấy sản phẩm trong Room", StatusKind.Warning)
+        return
+    }
+    DemoCard(Modifier.fillMaxWidth().testTag("market_detail")) {
+        Text(product.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("${product.category} • rating ${product.rating} • còn ${product.stock}", color = TextSecondary)
+        Text("${product.price / 1000}K", color = BrandBlueDark, fontWeight = FontWeight.Bold)
+        Text("remoteId=${product.remoteId}", color = TextSecondary)
+        Button(onAdd, Modifier.fillMaxWidth().testTag("add_to_cart")) { Text("Thêm vào giỏ") }
+    }
+}
+
+@Composable
+private fun MarketCartScreen(
+    state: MarketUiState,
+    onChangeQuantity: (Int, Int) -> Unit,
+    onCreateOrder: () -> Unit
+) {
+    LazyColumn(
+        Modifier.fillMaxSize().testTag("market_cart"),
+        contentPadding = PaddingValues(bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (state.cart.isEmpty()) {
+            item { StatusPanel("Giỏ hàng trong Room đang trống", StatusKind.Warning) }
+        }
+        items(state.cart, key = { it.product.id }) { line ->
+            DemoCard {
+                Text(line.product.name, fontWeight = FontWeight.Bold)
+                Text("${line.quantity} × ${line.product.price / 1000}K = ${line.lineTotal / 1000}K", color = TextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ onChangeQuantity(line.product.id, -1) }, Modifier.weight(1f)) { Text("−") }
+                    OutlinedButton({ onChangeQuantity(line.product.id, 1) }, Modifier.weight(1f)) { Text("+") }
                 }
-                item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Tất cả", "Thiết bị", "Sách", "Phụ kiện").forEach { category ->
-                            FilterChip(
-                                selected = state.selectedCategory == category,
-                                onClick = {},
-                                label = { Text(category) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-                items(state.products, key = MarketProduct::id) { product ->
-                    ProductCard(product) { vm.openProduct(product.id) }
-                }
-            }
-            MarketTab.Detail -> item {
-                val product = state.selectedProduct
-                StatusPanel(state.message)
-                Spacer(Modifier.height(10.dp))
-                DemoCard {
-                    Text(product.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text("${product.category} • rating ${product.rating} • còn ${product.stock}", color = TextSecondary)
-                    Text("${product.price / 1000}K", color = BrandBlueDark, fontWeight = FontWeight.Bold)
-                    Text("remoteId=${product.remoteId}", color = TextSecondary)
-                    Button(vm::addSelectedToCart, Modifier.fillMaxWidth()) { Text("Thêm vào giỏ") }
-                }
-            }
-            MarketTab.Cart -> item {
-                if (state.cart.isEmpty()) StatusPanel("Giỏ hàng đang trống", StatusKind.Warning)
-                else {
-                    state.cart.forEach { line ->
-                        DemoCard {
-                            Text(line.product.name, fontWeight = FontWeight.Bold)
-                            Text("Số lượng ${line.quantity} • ${line.product.price / 1000}K", color = TextSecondary)
-                        }
-                    }
-                    StatusPanel("Tổng tiền: ${state.cartTotal / 1000}K\nLưu giỏ nháp vào Room trước khi tạo đơn.", StatusKind.Success)
-                    Button(vm::createOrder, Modifier.fillMaxWidth()) { Text("Tạo đơn hàng") }
-                }
-            }
-            MarketTab.Orders -> items(state.orders, key = MarketOrder::id) { order ->
-                DemoCard {
-                    Text("Đơn ${order.id}", fontWeight = FontWeight.Bold)
-                    Text(order.description, color = TextSecondary)
-                    Text("${order.total / 1000}K • ${order.status}", color = BrandBlueDark, fontWeight = FontWeight.Bold)
-                }
-            }
-            MarketTab.Sync -> item {
-                StatusPanel(
-                    if (state.offline) "Offline: tiếp tục dùng Room cache" else "Trạng thái đồng bộ",
-                    if (state.offline) StatusKind.Warning else StatusKind.Success
-                )
-                Spacer(Modifier.height(10.dp))
-                if (state.loading) StatusPanel("Đang đồng bộ dữ liệu…")
-                else StatusPanel(state.syncLog.joinToString("\n"), StatusKind.Success)
-                Spacer(Modifier.height(10.dp))
-                state.orders.forEach { order ->
-                    DemoCard {
-                        Text("${order.id} • ${order.status}", fontWeight = FontWeight.Bold)
-                        Text("${order.total / 1000}K", color = TextSecondary)
-                    }
-                }
-                Button(vm::syncNow, Modifier.fillMaxWidth(), enabled = !state.offline) { Text("Đồng bộ ngay") }
             }
         }
-        item { Spacer(Modifier.height(4.dp)) }
+        if (state.cart.isNotEmpty()) {
+            item {
+                StatusPanel("Tổng tiền từ Room: ${state.cartTotal / 1000}K", StatusKind.Success)
+                Spacer(Modifier.height(8.dp))
+                Button(onCreateOrder, Modifier.fillMaxWidth().testTag("create_order")) { Text("Tạo đơn cục bộ") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarketOrdersScreen(state: MarketUiState, onSync: () -> Unit) {
+    LazyColumn(
+        Modifier.fillMaxSize().testTag("market_orders"),
+        contentPadding = PaddingValues(bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Button(
+                onSync,
+                Modifier.fillMaxWidth().testTag("sync_orders"),
+                enabled = !state.syncingOrders && state.pendingOrderCount > 0
+            ) {
+                Text(if (state.syncingOrders) "Đang đồng bộ…" else "Đồng bộ từng đơn lên API")
+            }
+        }
+        if (state.orders.isEmpty()) {
+            item { StatusPanel("Room chưa có đơn hàng", StatusKind.Warning) }
+        }
+        items(state.orders, key = MarketOrder::localId) { order ->
+            DemoCard {
+                Text("Đơn ${order.localId.takeLast(8)}", fontWeight = FontWeight.Bold)
+                Text("Tổng ${order.total / 1000}K", color = TextSecondary)
+                Text(order.status.label, color = BrandBlueDark, fontWeight = FontWeight.Bold)
+                Text("remoteId=${order.remoteId ?: "chưa có"}", color = TextSecondary)
+            }
+        }
     }
 }
 
 @Composable
 private fun ProductCard(product: MarketProduct, onOpen: () -> Unit) {
-    DemoCard(Modifier.clickable(onClick = onOpen)) {
+    DemoCard(Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
         Text(product.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
         Text("${product.category} • rating ${product.rating} • tồn ${product.stock}", color = TextSecondary)
         Text("${product.price / 1000}K • ${product.remoteId}", color = BrandBlueDark, fontWeight = FontWeight.Bold)

@@ -43,6 +43,11 @@ def _find_by_id(items: list[dict[str, Any]], item_id: int) -> dict[str, Any] | N
 class Handler(BaseHTTPRequestHandler):
     server_version = "ICTUClassroomApi/1.0"
 
+    def log_message(self, format: str, *args: Any) -> None:
+        """Không ghi access log để server nền không phụ thuộc console của tiến trình gọi."""
+
+        return
+
     def do_GET(self) -> None:  # noqa: N802 - tên hàm do BaseHTTPRequestHandler quy định
         path = urlparse(self.path).path.rstrip("/") or "/"
 
